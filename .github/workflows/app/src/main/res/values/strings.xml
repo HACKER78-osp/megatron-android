@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">MEGATRON</string>
+    <string name="accessibility_description">Allows MEGATRON to navigate supported settings and assist with owner-approved app automation.</string>
+</resources>
