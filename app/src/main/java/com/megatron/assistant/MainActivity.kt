@@ -4,12 +4,16 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraManager
 import android.media.audiofx.BassBoost
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.AlarmClock
+import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -36,29 +40,26 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import com.megatron.assistant.device.PhoneAutomationController
-import com.megatron.assistant.service.WakeWordForegroundService
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.OkHttpClient
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
 import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -91,18 +92,11 @@ data class PendingConfirmation(
 )
 
 class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
-    private lateinit var controller: PhoneAutomationController
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var bassBoost: BassBoost? = null
     private var speechRecognizer: SpeechRecognizer? = null
 
-    private val httpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .build()
-
-    // Observable states bridged between Android callbacks and Compose
     private val voiceStateFlow = mutableStateOf("idle") // idle, standby, listening, processing, speaking
     private val wakeWordEnabledState = mutableStateOf(false)
     private val commandCallbackRef = mutableStateOf<((String) -> Unit)?>(null)
@@ -159,6 +153,22 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
     private fun stopSpeaking() {
         tts?.stop()
         voiceStateFlow.value = if (wakeWordEnabledState.value) "standby" else "idle"
+    }
+
+    private fun toggleWakeForegroundService(enable: Boolean) {
+        runCatching {
+            val svcClass = Class.forName("com.megatron.assistant.service.WakeWordForegroundService")
+            val svcIntent = Intent(this, svcClass)
+            if (enable) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(svcIntent)
+                } else {
+                    startService(svcIntent)
+                }
+            } else {
+                stopService(svcIntent)
+            }
+        }
     }
 
     private fun startVoiceRecognition(standbyMode: Boolean) {
@@ -239,7 +249,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        controller = PhoneAutomationController(this)
         tts = TextToSpeech(this, this)
 
         val perms = mutableListOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
@@ -251,7 +260,6 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
         val prefs = getSharedPreferences("megatron_vault", Context.MODE_PRIVATE)
 
         setContent {
-            val scope = rememberCoroutineScope()
             var selectedTab by remember { mutableStateOf(0) } // 0: Core, 1: Controls, 2: Memory
             var showSettings by remember { mutableStateOf(false) }
 
@@ -268,7 +276,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
             currentLangPref = langPref
 
             var torchOn by remember { mutableStateOf(false) }
-            var batteryPct by remember { mutableStateOf(controller.getBatteryPercent()) }
+            var batteryPct by remember { mutableStateOf(getBatteryPercent(this@MainActivity)) }
             var isOnline by remember { mutableStateOf(checkInternet(this@MainActivity)) }
 
             var inputText by remember { mutableStateOf("") }
@@ -342,7 +350,7 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 val cmd = rawCommand.trim()
                 if (cmd.isEmpty()) return
                 isOnline = checkInternet(this@MainActivity)
-                batteryPct = controller.getBatteryPercent()
+                batteryPct = getBatteryPercent(this@MainActivity)
 
                 messages.add(ChatEntry(System.currentTimeMillis(), true, cmd, nowTimeStr(), if (isOnline) "Online" else "Offline"))
                 val lower = cmd.lowercase()
@@ -425,5 +433,4 @@ class MainActivity : ComponentActivity(), TextToSpeech.OnInitListener {
                 }
 
                 // 2. Flashlight
-                if (lower.contains("flashlight") || lower.contains("torch") || lower.contains("flash light")) {
-                    val off = lowe
+                if (low
